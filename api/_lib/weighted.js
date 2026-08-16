@@ -32,3 +32,11 @@ export function weightedSample(items, k, weightFn) {
   }
   return result;
 }
+
+// Xáo trộn có trọng số: phần tử trọng số cao hơn có xu hướng đứng trước, nhưng vẫn ngẫu nhiên.
+export function weightedShuffle(items, weightFn) {
+  return items
+    .map(item => ({ item, key: Math.pow(Math.random(), 1 / Math.max(weightFn(item), 0.0001)) }))
+    .sort((a, b) => b.key - a.key)
+    .map(x => x.item);
+}

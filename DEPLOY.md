@@ -14,7 +14,41 @@ Tổng thời gian: khoảng 20–30 phút cho lần đầu.
 
 ---
 
-## Bước 1 & 2 (cách khác) — Deploy qua GitHub thay vì CLI
+## Cách 3 — Deploy 100% qua trình duyệt (không cần Terminal, không cần cài Git/Node)
+
+Đây là cách đơn giản nhất nếu bạn không quen dùng terminal — mọi thao tác đều bấm chuột trên web GitHub và Vercel.
+
+### 1. Tạo tài khoản + repository trên GitHub
+Vào github.com → tạo tài khoản miễn phí nếu chưa có. Bấm dấu **+** góc trên phải → **New repository**. Đặt tên (vd `so-tu-vung`), chọn **Private**, **không** tích "Add a README" → **Create repository**.
+
+### 2. Upload code lên GitHub
+Giải nén file zip ra máy (thao tác file bình thường, không cần cài gì). Vào trang repo vừa tạo → **Add file** → **Upload files**. Kéo thả toàn bộ nội dung bên trong thư mục `vocab-vercel-app` (kể cả thư mục `api`) vào ô upload — Chrome/Edge tự giữ đúng cấu trúc thư mục con.
+
+> Nếu file trong `api/_lib/weighted.js` không lên đúng vị trí sau khi kéo thả: dùng **Add file → Create new file**, gõ thẳng đường dẫn đầy đủ vào ô tên file (vd `api/_lib/weighted.js`) — GitHub tự tạo thư mục con — rồi mở file gốc bằng Notepad/TextEdit, copy toàn bộ nội dung dán vào editor của GitHub. Lặp lại cho từng file nếu cần (8 file: `index.html`, `package.json`, `.env.example`, `.gitignore`, `DEPLOY.md`, `api/words.js`, `api/classify.js`, `api/notify.js`, `api/_lib/weighted.js`).
+
+Cuối cùng bấm nút xanh **Commit changes**.
+
+### 3. Import vào Vercel & Deploy
+vercel.com/dashboard → **Add New...** → **Project** → **Import Git Repository** → (nếu chưa liên kết GitHub thì **Connect GitHub Account**, cho phép truy cập) → chọn repo `so-tu-vung` → **Import** → giữ nguyên mặc định (Vercel tự nhận là static + serverless, không cần chỉnh Build settings) → **Deploy**.
+
+### 4. Kết nối database Redis cũ
+Mở **project cũ** đang có database Redis/Upstash → tab **Storage** → bấm vào database → **Connect Project** → chọn `so-tu-vung` → **Connect**. Vercel tự thêm `KV_REST_API_URL`, `KV_REST_API_TOKEN` vào project mới.
+
+### 5. Tạo Telegram Bot & lấy chat_id
+Mở Telegram (app hoặc web.telegram.org) → nhắn **@BotFather** → `/newbot` → đặt tên + username (kết thúc bằng "bot") → nhận **token**. Mở bot vừa tạo, nhắn 1 tin bất kỳ. Mở tab trình duyệt mới, vào `https://api.telegram.org/bot<TOKEN>/getUpdates`, tìm số trong `"chat":{"id": ...}` — đó là `TELEGRAM_CHAT_ID`.
+
+### 6. Lấy Anthropic API key
+console.anthropic.com/settings/keys → **Create Key** → copy lại (chỉ hiện 1 lần).
+
+### 7. Set Environment Variables & Redeploy
+Project `so-tu-vung` → **Settings** → **Environment Variables** → thêm `ANTHROPIC_API_KEY`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `NOTIFY_SECRET` (tự đặt), `APP_URL` (URL production). Tab **Deployments** → dấu **...** ở bản mới nhất → **Redeploy**.
+
+### 8. Test & lên lịch gửi 10 lần/ngày
+Mở `https://<app>.vercel.app/api/notify?secret=<NOTIFY_SECRET>` trên trình duyệt, kiểm tra Telegram nhận tin. Vào cron-job.org → tạo tài khoản free → **Create cronjob** → URL ở trên → Schedule → **Custom** → `0 7,9,11,13,15,17,19,21,22,23 * * *` → Timezone `Asia/Ho_Chi_Minh` nếu có → **Save**.
+
+---
+
+
 
 Ưu điểm: mỗi lần sửa code và `git push`, Vercel **tự động deploy lại** — không cần gõ `vercel --prod` thủ công mỗi lần. Nếu chọn cách này thì **bỏ qua Bước 1 và 2 ở dưới**, làm theo đây, rồi tiếp tục từ Bước 3.
 
@@ -127,7 +161,7 @@ Mở trình duyệt, truy cập:
 ```
 https://<app-của-bạn>.vercel.app/api/notify?secret=<NOTIFY_SECRET bạn đặt ở Bước 6>
 ```
-Nếu thấy Telegram nhận được tin nhắn kèm 10 từ (hoặc ít hơn nếu sổ chưa đủ 20 từ) → thành công. Nếu lỗi, JSON trả về sẽ nói rõ nguyên nhân (thiếu token, sai chat id, sổ từ trống...).
+Nếu thấy Telegram nhận được tin nhắn kèm **1 từ** → thành công. Nếu lỗi, JSON trả về sẽ nói rõ nguyên nhân (thiếu token, sai chat id, sổ từ trống...).
 
 ## Bước 9 — Lên lịch gọi 10 lần/ngày bằng cron-job.org (miễn phí)
 
@@ -140,7 +174,7 @@ Nếu thấy Telegram nhận được tin nhắn kèm 10 từ (hoặc ít hơn n
      ```
      (nghĩa là chạy vào phút 0 của các giờ 7,9,11,13,15,17,19,21,22,23 — đúng 10 lần/ngày. Đổi giờ tuỳ ý theo thói quen của bạn, miễn giữ đúng 10 mốc.)
    - **Timezone**: chọn `Asia/Ho_Chi_Minh` nếu cron-job.org hỗ trợ (Settings → Time zone), để giờ chạy đúng giờ Việt Nam. Nếu không có, để UTC và tự trừ 7 giờ khi chọn mốc giờ ở trên.
-3. Save. Từ giờ mỗi ngày bạn sẽ nhận đúng 10 tin nhắn Telegram, mỗi tin 10 từ được **ưu tiên theo thuật toán trọng số** (từ ít ôn / hay sai sẽ xuất hiện nhiều hơn từ đã thuộc kỹ).
+3. Save. Từ giờ mỗi ngày bạn sẽ nhận đúng 10 tin nhắn Telegram, **mỗi tin 1 từ** — không lặp lại cho tới khi hết một "vòng" (đã gửi hết mọi từ trong sổ), thứ tự trong vòng được xáo trọng số ưu tiên theo mức độ engagement + tỉ lệ đúng/sai (từ ít ôn hoặc hay sai có xu hướng được gửi sớm hơn). Hết một vòng, hệ thống tự tính lại trọng số và mở vòng mới.
 
 ---
 

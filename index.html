@@ -394,6 +394,9 @@
   <section class="view" id="view-library">
     <h2 class="section-title">Thư viện từ vựng</h2>
     <p class="section-sub">Từ được tự động gom thành từng lô 20 từ để ôn tập.</p>
+    <div id="reclassifyBar" style="display:none; margin-bottom:16px;">
+      <button class="btn btn-ghost btn-sm" id="btnReclassifyAll">🔄 Phân loại lại tag chủ đề cho tất cả từ</button>
+    </div>
     <div class="batch-grid" id="batchGrid"></div>
     <div class="search-box" id="librarySearchBox" style="display:none;">
       <span class="search-icon">🔍</span>
@@ -497,7 +500,12 @@ async function aiClassifyTags(w){
     });
     if(!res.ok) return null;
     const data = await res.json();
-    if(!Array.isArray(data.tags)) return null;
+    // ok !== true nghĩa là /api/classify gặp lỗi thật sự (thiếu key, lỗi model, parse lỗi...)
+    // -> KHÔNG được coi mảng rỗng là "AI xác nhận không có chủ đề", phải trả null để dùng fallback từ khoá
+    if(data.ok !== true || !Array.isArray(data.tags)){
+      if(data.error) console.warn('AI phân loại chủ đề thất bại, dùng phương án dự phòng:', data.error);
+      return null;
+    }
     return data.tags.filter(t => CATEGORY_LABELS.includes(t));
   }catch(e){
     return null; // mạng lỗi -> để lời gọi bên ngoài dùng phương án dự phòng theo từ khoá
@@ -528,6 +536,28 @@ async function improveTagsAsync(wordId){
   if(activeView && activeView.dataset.view === 'library') renderLibrary();
   if(activeView && activeView.dataset.view === 'review' && !session) renderReviewPicker();
 }
+
+// Phân loại lại tag chủ đề cho TOÀN BỘ từ trong sổ — chạy tuần tự để không dồn request lên /api/classify.
+// Hữu ích khi trước đó AI phân loại bị lỗi và tag rơi về chỉ còn từ loại (danh từ/tính từ...).
+async function reclassifyAllTags(){
+  const btn = document.getElementById('btnReclassifyAll');
+  const ids = WORDS.map(w=>w.id);
+  const total = ids.length;
+  if(total === 0) return;
+  btn.disabled = true;
+  for(let i=0;i<ids.length;i++){
+    btn.textContent = `🔄 Đang phân loại lại... ${i+1}/${total}`;
+    await improveTagsAsync(ids[i]);
+    await new Promise(r=>setTimeout(r, 200)); // giãn nhịp nhẹ, tránh dồn request
+  }
+  btn.textContent = `✓ Đã phân loại lại xong ${total} từ`;
+  setTimeout(()=>{
+    btn.textContent = '🔄 Phân loại lại tag chủ đề cho tất cả từ';
+    btn.disabled = false;
+  }, 2500);
+  renderLibrary();
+}
+document.getElementById('btnReclassifyAll').addEventListener('click', reclassifyAllTags);
 
 // ---------- storage ----------
 async function loadWords(){
@@ -835,6 +865,7 @@ function renderLibrary(){
   const batches = getBatches();
   const grid = document.getElementById('batchGrid');
   document.getElementById('librarySearchBox').style.display = WORDS.length ? 'block' : 'none';
+  document.getElementById('reclassifyBar').style.display = WORDS.length ? 'block' : 'none';
   if(batches.length===0){
     grid.innerHTML = '';
   }else{
@@ -1028,7 +1059,8 @@ function renderSession(){
   const total = session.queue.length;
   const cur = session.queue[session.idx];
   const w = cur.word;
-  session.flipped = false;
+  session.showingBack = false;
+  session.revealed = false;
 
   const isWordFirst = cur.mode === 'word-first';
   const modeLabel = isWordFirst ? 'EN → VI' : 'VI → EN';
@@ -1058,7 +1090,7 @@ function renderSession(){
       <div class="flashcard" id="flashcard">
         <div class="badge-mode">${modeLabel}</div>
         <div class="face" id="cardFace">${frontHtml}</div>
-        <div class="hint" id="cardHint">chạm để lật thẻ</div>
+        <div class="hint" id="cardHint">chạm để lật thẻ · có thể lật qua lại nhiều lần</div>
         <div class="stamp correct" id="stampCorrect">ĐÚNG</div>
         <div class="stamp incorrect" id="stampIncorrect">SAI</div>
       </div>
@@ -1077,14 +1109,18 @@ function renderSession(){
   const stampCorrect = document.getElementById('stampCorrect');
   const stampIncorrect = document.getElementById('stampIncorrect');
 
-  function doFlip(){
-    if(session.flipped) return;
-    session.flipped = true;
-    face.innerHTML = backHtml;
-    hint.textContent = 'quẹt phải nếu nhớ · quẹt trái nếu chưa nhớ';
-    btnNo.disabled = false; btnYes.disabled = false;
+  function toggleFlip(){
+    session.showingBack = !session.showingBack;
+    face.innerHTML = session.showingBack ? backHtml : frontHtml;
+    if(!session.revealed){
+      session.revealed = true;
+      btnNo.disabled = false; btnYes.disabled = false;
+    }
+    hint.textContent = session.showingBack
+      ? 'quẹt phải nếu nhớ · quẹt trái nếu chưa nhớ · chạm để lật lại'
+      : 'chạm để xem đáp án · quẹt để chấm điểm';
   }
-  card.addEventListener('click', ()=>{ if(!dragState.dragging) doFlip(); });
+  card.addEventListener('click', ()=>{ if(!dragState.dragging) toggleFlip(); });
   const audioBtn = document.getElementById('playAudio');
   if(audioBtn){
     audioBtn.addEventListener('click', (e)=>{
@@ -1094,7 +1130,7 @@ function renderSession(){
   }
 
   function commit(isCorrect){
-    if(!session.flipped) return;
+    if(!session.revealed) return;
     w.stats.lastReviewed = Date.now();
     if(isCorrect){ w.stats.correct++; session.correct++; }
     else{ w.stats.incorrect++; session.incorrect++; session.wrongWords.push(w); }
@@ -1105,7 +1141,7 @@ function renderSession(){
   btnNo.addEventListener('click', ()=> animateAndCommit(false));
   btnYes.addEventListener('click', ()=> animateAndCommit(true));
   function animateAndCommit(isCorrect){
-    if(!session.flipped) return;
+    if(!session.revealed) return;
     card.style.transition = 'transform .3s ease, opacity .3s ease';
     card.style.transform = `translateX(${isCorrect?600:-600}px) rotate(${isCorrect?30:-30}deg)`;
     card.style.opacity = '0';
@@ -1114,7 +1150,7 @@ function renderSession(){
 
   const dragState = { dragging:false, startX:0, startY:0, dx:0 };
   function pointerDown(e){
-    if(!session.flipped) return;
+    if(!session.revealed) return;
     dragState.dragging = true;
     const p = e.touches ? e.touches[0] : e;
     dragState.startX = p.clientX; dragState.startY = p.clientY; dragState.dx = 0;
@@ -1152,7 +1188,7 @@ function renderSession(){
   window.addEventListener('pointerup', pointerUp);
 
   function keyHandler(e){
-    if(e.key === ' ' || e.key === 'Enter'){ e.preventDefault(); doFlip(); }
+    if(e.key === ' ' || e.key === 'Enter'){ e.preventDefault(); toggleFlip(); }
     else if(e.key === 'ArrowRight'){ animateAndCommit(true); }
     else if(e.key === 'ArrowLeft'){ animateAndCommit(false); }
   }

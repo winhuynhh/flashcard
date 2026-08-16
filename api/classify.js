@@ -7,9 +7,12 @@ export default async function handler(req, res) {
   if (!word || !Array.isArray(categories)) {
     return res.status(400).json({ error: 'Thiếu word hoặc categories' });
   }
+
+  // tags: null + ok:false  -> có lỗi thật sự, để client dùng phương án dự phòng theo từ khoá
+  // tags: [...] + ok:true  -> AI đã trả lời thành công (kể cả mảng rỗng là quyết định thật của AI)
   if (!process.env.ANTHROPIC_API_KEY) {
-    // Chưa cấu hình key -> fail soft, để frontend dùng phương án dự phòng theo từ khoá
-    return res.status(200).json({ tags: [] });
+    console.error('[classify] Thiếu ANTHROPIC_API_KEY trong Environment Variables');
+    return res.status(200).json({ tags: null, ok: false, error: 'ANTHROPIC_API_KEY chưa được cấu hình' });
   }
 
   const prompt = `Bạn đang gắn nhãn chủ đề cho một từ vựng tiếng Anh trong app flashcard học tiếng Việt.
@@ -36,13 +39,36 @@ Chọn TẤT CẢ chủ đề thực sự liên quan đến nghĩa của từ n�
         messages: [{ role: 'user', content: prompt }],
       }),
     });
-    if (!r.ok) return res.status(200).json({ tags: [] });
+
+    if (!r.ok) {
+      const errText = await r.text().catch(() => '');
+      console.error(`[classify] Anthropic API trả lỗi ${r.status}: ${errText.slice(0, 500)}`);
+      return res.status(200).json({ tags: null, ok: false, error: `Anthropic API lỗi ${r.status}` });
+    }
+
     const data = await r.json();
     const textBlocks = (data.content || []).filter(b => b.type === 'text').map(b => b.text).join('');
     const match = textBlocks.match(/\[[\s\S]*\]/);
-    const tags = match ? JSON.parse(match[0]).filter(t => categories.includes(t)) : [];
-    return res.status(200).json({ tags });
+    if (!match) {
+      console.error('[classify] Không tìm thấy mảng JSON trong phản hồi:', textBlocks.slice(0, 300));
+      return res.status(200).json({ tags: null, ok: false, error: 'Không phân tích được phản hồi của model' });
+    }
+
+    let parsed;
+    try {
+      parsed = JSON.parse(match[0]);
+    } catch (e) {
+      console.error('[classify] JSON.parse lỗi:', String(e));
+      return res.status(200).json({ tags: null, ok: false, error: 'JSON không hợp lệ' });
+    }
+    if (!Array.isArray(parsed)) {
+      return res.status(200).json({ tags: null, ok: false, error: 'Kết quả trả về không phải mảng' });
+    }
+
+    const tags = parsed.filter(t => categories.includes(t));
+    return res.status(200).json({ tags, ok: true });
   } catch (e) {
-    return res.status(200).json({ tags: [] });
+    console.error('[classify] Lỗi không xác định:', String(e));
+    return res.status(200).json({ tags: null, ok: false, error: String(e) });
   }
 }
